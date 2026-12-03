@@ -280,9 +280,9 @@
   var M = function (h, m) { return h * 60 + m; };
   // 수유 카드의 ml은 목표 조유량. 입면(bed)은 마지막 수유 종료부터 BED_LEN분으로 자동 계산된다(auto)
   var BED_LEN = 10;
-  // 마지막 세트(목욕 → 수유 → 입면)는 길이가 고정이고 빈틈 없이 붙어서 함께 움직인다
-  var BATH_LEN = 15, LAST_FEED_LEN = 10;
-  var PLAN_V = 8;                 // 일정 생성 규칙 버전. 다른 버전으로 만들어진 일정은 다시 계산한다
+  // 목욕·마지막 수유·입면은 서로 독립된 카드다. 프리셋에 적힌 시각·길이·간격을 그대로 쓰고, 수유와 입면 사이가 비면 놀이가 들어간다
+  var BATH_LEN = 15;              // 목욕 카드를 새로 추가할 때의 기본 길이
+  var PLAN_V = 9;                 // 일정 생성 규칙 버전. 다른 버전으로 만들어진 일정은 다시 계산한다
   var DEFAULT_ITEMS = [
     { t: 'wake', s: M(6, 30), e: M(6, 30) },
     { t: 'feed', s: M(6, 30), e: M(6, 40), ml: 150 },
@@ -356,25 +356,8 @@
       out.splice(bi, 0, feed); bi++;
       bed.auto = true; delete bed.ml;
     }
-    // 입면은 항상 맨 뒤
-    if (bi !== out.length - 1) { out.splice(bi, 1); out.push(bed); bi = out.length - 1; }
-    var lfi = -1; for (var i = bi - 1; i >= 0; i--) if (out[i].t === 'feed') { lfi = i; break; }
-    // 목욕은 항상 마지막 수유 바로 앞 (마지막은 목욕 → 수유 → 입면 순서)
-    var bai = -1; out.forEach(function (x, i) { if (x.t === 'bath') bai = i; });
-    if (bai >= 0 && lfi >= 0 && bai !== lfi - 1) {
-      var bath = out.splice(bai, 1)[0];
-      if (bai < lfi) lfi--;
-      out.splice(lfi, 0, bath); lfi++;
-      bi = out.length - 1;
-    }
-    var lf = lfi >= 0 ? out[lfi] : null;
-    if (lf) {
-      // 마지막 세트는 마지막 수유 시작 하나로 정해진다: 목욕 15분 → 수유 10분 → 입면 10분, 사이에 빈틈 없음
-      lf.e = lf.s + LAST_FEED_LEN;
-      bed.s = lf.e; bed.e = lf.e + BED_LEN;
-      var bath2 = bai >= 0 ? out[lfi - 1] : null;
-      if (bath2 && bath2.t === 'bath') { bath2.e = lf.s; bath2.s = lf.s - BATH_LEN; }
-    }
+    // 입면은 항상 맨 뒤. 그 밖의 카드(목욕·마지막 수유 포함)는 적힌 시각과 순서를 그대로 둔다
+    if (bi !== out.length - 1) { out.splice(bi, 1); out.push(bed); }
     return out;
   }
   // 목록에서 마지막 수유(입면 직전 수유)의 위치
@@ -399,10 +382,19 @@
       else if (x.t === 'bath') bath = x;
       else if (x.t === 'bed') bed = x;
     });
-    var anchor = bedFeed ? w0 + bedFeed.off : bed.s;   // 마지막 수유 시작 (목욕·마지막 간격의 기준)
-    slots.push({ t: 'bed', id: 'bed', feed: bedFeed, len: BED_LEN, sleepOff: bed.e - w0,
-      lastGap: Math.max(anchor - prevSleepEnd, 0),
-      bath: bath ? { len: Math.max(bath.e - bath.s, 0), gap: Math.max(anchor - bath.e, 0) } : null });
+    var anchor = bedFeed ? w0 + bedFeed.off : bed.s;   // 마지막 수유 시작 (마지막 간격의 기준)
+    var feedEnd = bedFeed ? anchor + bedFeed.len : bed.s;
+    // 목욕: 마지막 수유보다 앞이면 "목욕 시작 → 수유 시작" 간격, 뒤면 "수유 종료 → 목욕 시작" 간격을 지킨다
+    var bathSl = null;
+    if (bath) {
+      var before = bath.s < anchor;
+      bathSl = { len: Math.max(bath.e - bath.s, 0), before: before, off: before ? anchor - bath.s : Math.max(bath.s - feedEnd, 0) };
+    }
+    // 입면: 그 앞 카드(마지막 수유, 또는 수유 뒤 목욕) 종료로부터의 간격. 이 간격이 길면 놀이가 들어간다
+    var prevEndT = bathSl && !bathSl.before ? Math.max(feedEnd, bath.e) : feedEnd;
+    slots.push({ t: 'bed', id: 'bed', feed: bedFeed, len: Math.max(bed.e - bed.s, 0), sleepOff: bed.e - w0,
+      lastGap: Math.max(anchor - prevSleepEnd, 0), bedGap: Math.max(bed.s - prevEndT, 0), tailLen: bed.e - anchor,
+      bath: bathSl });
     return slots;
   }
   // 기본 루틴: 사용자가 "기본 루틴으로 만들기"로 지정한 프리셋이 있으면 그것, 없으면 내장 루틴
@@ -489,25 +481,31 @@
         play(f); items.push({ id: sl.id, type: 'feed', ps: f, pe: fe, ml: fa.ml != null ? fa.ml : sl.ml });   // 시간표에서 바꾼 수유량이 있으면 그 값
         cursor = Math.max(cursor, fe); feedAt.push(f); prevFeedStart = f; prevFeedEnd = fe;
       } else if (sl.t === 'bed') {
-        // 마지막 수유는 마지막 낮잠 종료 + 마지막 간격(놀이 + 목욕)을 그대로 따라간다. 낮잠이 짧으면 수유와 입면도 당겨진다.
-        // 직전 수유와의 텀은 2시간 30분을 지향하되(직전 수유를 당겨서 맞춤) 안 되면 2시간까지 허용. 입면은 마지막 수유 종료부터 BED_LEN분
+        // 마지막 수유는 마지막 낮잠 종료 + 마지막 간격을 따라간다. 낮잠이 짧으면 수유도 당겨진다.
+        // 직전 수유와의 텀은 2시간 30분을 지향하되(직전 수유를 당겨서 맞춤) 안 되면 2시간까지 허용.
+        // 목욕과 입면은 프리셋의 간격대로 마지막 수유를 따라 계획되지만, 각각 따로 기록·수정할 수 있는 독립 카드다
         var bf = sl.feed || { id: 'feedX', len: 0, ml: null, term: null };
-        var fa4 = rec[bf.id] || {}, natural = prevSleepEnd + P.lastGap;
-        var bathTotal = sl.bath ? sl.bath.len + sl.bath.gap : 0;
+        var fa4 = rec[bf.id] || {}, ba = rec.bed, bathR = merged(recOf(day, 'bath'), frozen.bath), natural = prevSleepEnd + P.lastGap;
+        var bathLead = sl.bath && sl.bath.before ? sl.bath.off : 0;   // 목욕이 수유 앞이면 목욕 시작 → 수유 시작
         var bMin = bf.term != null ? Math.min(BED_FEED_MIN, bf.term) : BED_FEED_MIN;
-        var f4 = fa4.as != null ? fa4.as : Math.max(natural, prevFeedStart != null ? prevFeedStart + bMin : 0, cursor + bathTotal);
-        // 목욕 → 수유 → 입면은 한 세트. 마지막 수유 시작(f4) 하나로 세 카드의 시작·종료가 모두 정해진다 (길이 고정, 빈틈 없음)
-        var fe4 = sl.feed ? f4 + LAST_FEED_LEN : f4;
-        var bs0 = fe4;
-        var bedEnd = bs0 + BED_LEN;
+        var f4 = fa4.as != null ? fa4.as : Math.max(natural, prevFeedStart != null ? prevFeedStart + bMin : 0, cursor + bathLead);
+        var fe4 = fa4.ae != null ? fa4.ae : f4 + bf.len;
+        var tail = [], prevEnd = fe4;
         if (sl.bath) {
-          var bs = f4 - BATH_LEN;
-          play(bs); items.push({ id: 'bath', type: 'bath', ps: bs, pe: f4 }); cursor = Math.max(cursor, f4);
+          var bs = bathR.as != null ? bathR.as : (sl.bath.before ? f4 - sl.bath.off : fe4 + sl.bath.off);
+          var be = bathR.ae != null ? Math.max(bathR.ae, bs) : bs + sl.bath.len;
+          tail.push({ id: 'bath', type: 'bath', ps: bs, pe: be });
+          if (!sl.bath.before) prevEnd = Math.max(prevEnd, be);
         }
-        if (sl.feed) { play(f4); items.push({ id: bf.id, type: 'feed', ps: f4, pe: fe4, ml: fa4.ml != null ? fa4.ml : bf.ml }); cursor = Math.max(cursor, fe4); }
+        if (sl.feed) tail.push({ id: bf.id, type: 'feed', ps: f4, pe: fe4, ml: fa4.ml != null ? fa4.ml : bf.ml });
+        var bs0 = ba.as != null ? ba.as : prevEnd + sl.bedGap;
+        var bedEnd = ba.ae != null ? Math.max(ba.ae, bs0) : bs0 + sl.len;
+        tail.push({ id: 'bed', type: 'bed', ps: bs0, pe: bedEnd });
+        // 시각 순으로 놓고, 사이가 비면 놀이로 메운다 (수유와 입면 사이에도 놀이가 들어갈 수 있다)
+        tail.map(function (it, q) { return { it: it, q: q }; }).sort(function (a, b) { return (a.it.ps - b.it.ps) || (a.q - b.q); })
+          .forEach(function (x) { play(x.it.ps); items.push(x.it); cursor = Math.max(cursor, x.it.pe); });
         feedAt.push(f4);
-        play(bs0); items.push({ id: 'bed', type: 'bed', ps: bs0, pe: bedEnd });
-        return { items: byTime(items), start: start, bedEnd: bedEnd, natural: natural + bf.len + sl.len, napEnd: napEnd, feedAt: feedAt, feedMin: feedMin, bedTerm: bf.term };
+        return { items: byTime(items), start: start, bedEnd: bedEnd, natural: natural + sl.tailLen, napEnd: napEnd, feedAt: feedAt, feedMin: feedMin, bedTerm: bf.term };
       }
     }
     return { items: byTime(items), start: start, bedEnd: cursor, natural: cursor, napEnd: napEnd, feedAt: feedAt, feedMin: feedMin };
@@ -526,7 +524,7 @@
   function freezePast(day) {
     var n = nowMin(), out = {};
     (day.items || []).forEach(function (it) {
-      if (it.type === 'play' || it.type === 'bath' || it.type === 'bed') return;   // 목욕·입면은 마지막 수유에서 계산되므로 묶지 않는다
+      if (it.type === 'play') return;
       if (it.pe <= n) out[it.id] = { as: it.ps, ae: it.pe };          // 끝난 항목: 시작·끝 모두 고정
       else if (it.ps <= n) out[it.id] = { as: it.ps, ae: null };      // 진행 중: 시작만 고정
     });
@@ -542,7 +540,7 @@
     napIds.forEach(function (k) {
       var a = day.rec[k]; if (!a || a.as == null) return;
       var ae = a.ae != null ? a.ae : nowMin();
-      feedIds.concat(bedFeedId ? [bedFeedId, 'bed'] : ['bed']).forEach(function (f) {
+      feedIds.concat(bedFeedId ? [bedFeedId, 'bed', 'bath'] : ['bed', 'bath']).forEach(function (f) {
         var z = frozen[f], r0 = day.rec[f];
         if (z && z.as != null && z.as >= a.as && z.as < ae && !(r0 && r0.as != null)) delete frozen[f];
       });
@@ -550,7 +548,6 @@
     var recs = {}, order = [];
     T.forEach(function (sl) { if (sl.t === 'bed' && sl.feed) order.push(sl.feed.id); order.push(sl.id); });
     order.forEach(function (id) { recs[id] = merged(day.rec[id], frozen[id]); });
-    recs.bed = { as: null, ae: null, ml: null };   // 입면은 마지막 수유에서 계산된다. 따로 남은 옛 기록은 쓰지 않는다
     // 실제 기록이나 지난 시각으로 묶인 마지막 항목보다 앞은 바꾸지 않는다. 끝난 낮잠도 바꾸지 않는다
     var lastRec = -1;
     order.forEach(function (id, pos) { var a = recs[id]; if (a.as != null || a.ae != null) lastRec = pos; });
@@ -723,7 +720,11 @@
     if (!its.length || its[0].t !== 'wake') { toast('기상 카드가 맨 앞이어야 해요'); return; }
     if (its[its.length - 1].t !== 'bed') { toast('입면 카드가 맨 뒤여야 해요'); return; }
     if (!its.some(function (x) { return x.t === 'feed'; })) { toast('수유 카드가 하나는 있어야 해요'); return; }
-    if (its[its.length - 2].t !== 'feed') { toast('입면 바로 앞은 수유 카드여야 해요'); return; }
+    // 목욕과 마지막 수유는 마지막 낮잠 뒤에 있어야 한다 (둘의 앞뒤 순서와 입면까지의 간격은 자유)
+    var lastNapI = -1, lastFeedI = -1, bathI = -1;
+    its.forEach(function (x, i) { if (x.t === 'nap') lastNapI = i; if (x.t === 'feed') lastFeedI = i; if (x.t === 'bath') bathI = i; });
+    if (lastFeedI < lastNapI) { toast('마지막 수유는 마지막 낮잠 뒤에 있어야 해요'); return; }
+    if (bathI >= 0 && bathI < lastNapI) { toast('목욕은 마지막 낮잠 뒤에 있어야 해요'); return; }
     for (var i = 0; i < its.length; i++) {
       var x = its[i];
       if (x.t !== 'wake' && x.e < x.s) { toast(labelOfPe(its, i) + ': 종료가 시작보다 앞이에요'); return; }
@@ -748,16 +749,11 @@
     if (state.def && state.def.id === id) state.def = { id: null, u: now() };
     save(); render(); toast('프리셋을 지웠어요');
   }
-  // 자동으로 정해지는 시각 안내: 입면은 마지막 수유 종료 + 10분, 목욕 종료는 마지막 수유 시작
-  function autoText(x) {
-    if (x.t === 'bath') return hm(x.s) + '~' + hm(x.e) + ' · 마지막 수유 직전 ' + BATH_LEN + '분 고정 (자동)';
-    return LABEL[x.t] + ' ' + (x.e - x.s) + '분 고정 · 시작이나 종료를 바꾸면 목욕·수유·입면이 함께 움직여요';
-  }
   // 편집 중 카드 보조 표기: 소요시간, 수유에는 수유텀(직전 수유 시작부터), 낮잠에는 깨시(직전 잠 종료부터)
   function peInfo(sorted, idx) {
     var x = sorted[idx];
     if (x.t === 'wake') return '';
-    var parts = x.t === 'bed' ? [] : [fmtDur(x.e - x.s)];
+    var parts = [fmtDur(x.e - x.s)];
     if (x.t === 'feed') {
       for (var i = idx - 1; i >= 0; i--) if (sorted[i].t === 'feed') { parts.push('수유텀 ' + fmtTerm(x.s - sorted[i].s)); break; }
     }
@@ -839,20 +835,18 @@
     var h = '<div class="card"><div class="cardhead"><h2>' + (pe.id ? '프리셋 수정' : '프리셋 만들기') + '</h2></div>' +
       '<label class="flabel">프리셋 이름</label><input class="textinput" id="peName" type="text" maxlength="30" placeholder="예: 평일 루틴" value="' + esc(pe.name) + '"></div>';
     h += '<div class="rows">';
-    // 마지막은 항상 목욕 → 수유 → 입면. 이 셋과 기상은 자리를 옮길 수 없고, 마지막 수유와 입면·기상은 지울 수 없다
-    var lfi = lastFeedIdx(sorted), tailStart = sorted[lfi - 1] && sorted[lfi - 1].t === 'bath' ? lfi - 1 : lfi;
+    // 기상은 맨 앞, 입면은 맨 뒤 고정. 나머지 카드(목욕·마지막 수유 포함)는 자유롭게 옮기고 고치고 지울 수 있다
     sorted.forEach(function (x, idx) {
-      var fixed = x.t === 'wake' || x.t === 'bed' || idx >= tailStart;
-      var canDel = !(x.t === 'wake' || x.t === 'bed' || idx === lfi);
-      var canUp = !fixed && idx > 1, canDown = !fixed && idx < tailStart - 1;
+      var fixed = x.t === 'wake' || x.t === 'bed';
+      var canDel = !fixed;
+      var canUp = !fixed && idx > 1, canDown = !fixed && idx < sorted.length - 2;
       h += '<div class="pecard" data-k="' + x.k + '"><div class="pehead"><span class="chip ' + x.t + '">' + labelOfPe(sorted, idx) + '</span>' +
         '<span class="pedur">' + peInfo(sorted, idx) + '</span>' +
         (fixed ? '' : '<button class="mv" data-act="pe-move" data-d="-1" data-k="' + x.k + '" aria-label="위로"' + (canUp ? '' : ' disabled') + '>▲</button>' +
                       '<button class="mv" data-act="pe-move" data-d="1" data-k="' + x.k + '" aria-label="아래로"' + (canDown ? '' : ' disabled') + '>▼</button>') +
         (canDel ? '<button class="linkbtn danger" data-act="pe-del" data-k="' + x.k + '">삭제</button>' : '') + '</div>' +
-        (x.t === 'bath' ? '<div class="auto">' + autoText(x) + '</div>' : '<label>' + (x.t === 'wake' ? '기상 시각' : '시작') + '</label>' + timeCtl('s', x.s, { act: 'ptm', k: x.k }) +
+        ('<label>' + (x.t === 'wake' ? '기상 시각' : '시작') + '</label>' + timeCtl('s', x.s, { act: 'ptm', k: x.k }) +
             (x.t === 'wake' ? '' : '<label>종료</label>' + timeCtl('e', x.e, { act: 'ptm', k: x.k })) +
-            (idx >= tailStart ? '<div class="auto">' + autoText(x) + '</div>' : '') +
             (x.t === 'feed' ? '<label>목표 조유량</label><div class="mlinput"><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" data-k="' + x.k + '" value="' + (x.ml != null ? x.ml : '') + '" placeholder="예: 150"><span>ml</span></div>' : '')) + '</div>';
     });
     h += '</div>';
@@ -879,13 +873,13 @@
   }
   function renderDay(day) {
     var n = nowMin(), items = day.items, h = renderSummary(items) + '<div class="rows">';
-    var bfIdD = bedFeedIdOf(day), evs = evList(day), ei = 0;
+    var evs = evList(day), ei = 0;
     items.forEach(function (it, i) {
       // 응아 같은 순간 기록은 그 시각 자리에 끼워 넣는다
       while (ei < evs.length && evs[ei].at < it.ps) h += renderEvRow(evs[ei++], n);
       var isNow = it.ps <= n && n < it.pe;
       var past = it.pe <= n && !isNow;
-      var rec = day.rec && day.rec[(it.type === 'bath' || it.type === 'bed') ? bfIdD : it.id];
+      var rec = day.rec && day.rec[it.id];
       var hasActual = !!(rec && (rec.as != null || rec.ae != null));
       var subs = [];
       if (it.type === 'nap') subs.push('수면 ' + fmtTerm(it.pe - it.ps));
@@ -907,7 +901,7 @@
       if (it.type === 'feed' && it.ml != null) subs.push('수유: ' + it.ml + 'ml');
       // 보조 표기가 여러 개면 한 줄에 하나씩 (좁은 화면에서 줄바꿈이 어긋나지 않게)
       var extra = subs.length ? '<div class="subs">' + subs.map(function (t) { return '<span class="sub">' + t + '</span>'; }).join('') + '</div>' : '';
-      var tappable = it.type === 'nap' || isFeedType(it.type) || it.type === 'wake';   // 목욕은 마지막 수유 직전 15분 고정이라 고칠 수 없다
+      var tappable = it.type !== 'play';   // 놀이만 빼고 모두 눌러서 실제 시각을 기록할 수 있다 (목욕·입면 포함)
       var timeHtml = it.type === 'wake' ? '<b>' + hm(it.ps) + '</b>' : '<b>' + hm(it.ps) + '</b>' + hm(it.pe);
       var inner = '<div class="time' + (hasActual ? ' actual' : '') + '">' + timeHtml + '</div>' +
         '<div class="title"><span class="chip ' + it.type + '">' + labelOf(items, i) + '</span>' + extra + '</div>';
@@ -961,15 +955,6 @@
     // 낮잠과 수유(마지막 수유 제외)는 오늘 시간표에서 지울 수 있다
     var day0 = getDay(todayKey());
     var canDel = !isNew && day0 && (it.type === 'nap' || (it.type === 'feed' && it.id !== bedFeedIdOf(day0)));
-    // 마지막 수유·입면은 한 세트. 길이가 고정이라 시작을 바꾸면 종료가, 종료를 바꾸면 시작이 따라오고 목욕도 함께 움직인다
-    if (it.type === 'bed' || (it.type === 'feed' && day0 && it.id === bedFeedIdOf(day0))) {
-      return '<div class="editor" data-id="' + it.id + '"><label>시작</label>' + timeCtl('as', d.as, { now: 'now' }) +
-        '<label>종료</label>' + timeCtl('ae', d.ae, { now: 'now' }) +
-        '<div class="dur">' + (d.as != null && d.ae != null ? '시작~종료 ' + fmtDur(d.ae - d.as) : '') + '</div>' +
-        (it.type === 'feed' ? '<label>수유량</label><div class="mlinput"><button class="pm" data-act="mlpm" data-d="-10" aria-label="10ml 빼기">−</button><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" value="' + (d.ml != null ? d.ml : '') + '" placeholder="예: 150"><button class="pm" data-act="mlpm" data-d="10" aria-label="10ml 더하기">+</button><span>ml</span></div>' : '') +
-        '<div class="auto">목욕 ' + BATH_LEN + '분 · 수유 ' + LAST_FEED_LEN + '분 · 입면 ' + BED_LEN + '분은 한 세트로 함께 움직여요</div>' +
-        '<div class="actions"><button class="btn secondary small" data-act="cancel">취소</button><button class="btn small" data-act="save">저장</button></div></div>';
-    }
     return '<div class="editor" data-id="' + it.id + '">' +
       '<label>' + (isNew ? '시작' : '실제 시작') + '</label>' + timeCtl('as', d.as, { now: 'now' }) +
       '<label>' + (isNew ? '종료' : '실제 종료') + '</label>' + timeCtl('ae', d.ae, { now: 'now' }) +
@@ -997,10 +982,6 @@
     var pe = ui.pe; if (!pe) return;
     pe.items = normalizeItems(pe.items);
     var sorted = pe.items;
-    sorted.forEach(function (x) {
-      var card = document.querySelector('.pecard[data-k="' + x.k + '"] .auto');
-      if (card) card.textContent = autoText(x);
-    });
     pe.items.forEach(function (x, idx) {
       var card = document.querySelector('.pecard[data-k="' + x.k + '"]'); if (!card) return;
       var chip = card.querySelector('.chip'); if (chip) chip.textContent = labelOfPe(sorted, idx);
@@ -1019,7 +1000,6 @@
   function setDraft(f, v) {
     var d = ui.draft; if (!d || v == null) return;
     if (f === 'as' && d.as != null && d.ae != null) d.ae = d.ae + (v - d.as);
-    if (f === 'ae' && d.fixed && d.as != null && d.ae != null) d.as = d.as + (v - d.ae);   // 길이 고정(마지막 수유·입면): 종료를 바꾸면 시작이 따라온다
     d[f] = v;
   }
   // 카드를 위/아래 이웃과 바꾼다. 각 카드의 길이와 두 카드 사이 간격은 그대로 두고 자리만 바꾼다
@@ -1027,30 +1007,22 @@
     var pe = ui.pe; if (!pe) return false;
     var sorted = pe.items, idx = -1;
     sorted.forEach(function (y, i) { if (y.k === k) idx = i; });
-    var j = idx + d, lfi = lastFeedIdx(sorted), tailStart = sorted[lfi - 1] && sorted[lfi - 1].t === 'bath' ? lfi - 1 : lfi;
-    if (idx < 0 || j < 1 || j >= tailStart || idx >= tailStart) return false;
+    var j = idx + d;
+    if (idx < 0 || j < 1 || j > sorted.length - 2) return false;
     var a = sorted[idx], b = sorted[j];
     if (a.t === 'wake' || a.t === 'bed' || b.t === 'wake' || b.t === 'bed') return false;
     pe.items[idx] = b; pe.items[j] = a;   // 자리만 바꾼다. 시각은 그대로 두고 저장할 때 순서와 맞는지 검사한다
     return true;
   }
-  // 기상 시각을 바꾸면 모든 카드가 그만큼 함께 움직인다. 마지막 수유 시작을 바꾸면 직전 목욕도 같이 움직이고 입면은 자동으로 따라온다
+  // 기상 시각을 바꾸면 모든 카드가 그만큼 함께 움직인다. 그 밖의 카드는 서로 독립이라 고친 카드만 바뀐다
   function setPeTime(k, f, v) {
     var pe = ui.pe; if (!pe || v == null) return;
     var x = null, xi = -1; pe.items.forEach(function (y, i) { if (y.k === k) { x = y; xi = i; } }); if (!x) return;
     if (f === 's') {
       var delta = v - x.s;
       if (x.t === 'wake') { pe.items.forEach(function (y) { if (y !== x) { y.s += delta; y.e += delta; } }); x.s = v; x.e = v; return; }
-      // 목욕·마지막 수유·입면 중 어느 카드의 시작을 바꿔도 세트 전체가 같은 폭으로 움직인다 (나머지는 normalizeItems가 다시 맞춘다)
-      var lfiS = lastFeedIdx(pe.items), lfS = pe.items[lfiS];
-      if (lfS && (x.t === 'bath' || x.t === 'bed' || xi === lfiS)) { lfS.s += delta; lfS.e = lfS.s + LAST_FEED_LEN; return; }
-      x.e = x.e + delta; x.s = v;
-    } else {
-      // 마지막 수유·입면은 길이가 고정이라 종료를 바꾸면 세트 전체가 같은 폭으로 움직인다
-      var lfiE = lastFeedIdx(pe.items), lfE = pe.items[lfiE];
-      if (lfE && (x.t === 'bed' || xi === lfiE)) { lfE.s += v - x.e; lfE.e = lfE.s + LAST_FEED_LEN; return; }
-      x.e = v;
-    }
+      x.e = x.e + delta; x.s = v;   // 시작을 바꾸면 그 카드의 종료만 같은 길이로 따라간다. 다른 카드는 그대로
+    } else x.e = v;
   }
 
   // ---- 공유 저장소 (Firebase Realtime Database REST). 링크를 연 모두가 같은 일정을 본다 ----
@@ -1208,11 +1180,7 @@
     }
     if (act === 'toggle') {
       if (ui.open === id) { ui.open = null; ui.draft = null; }
-      else {
-        var dayT = getDay(todayKey());
-        ui.open = id; ui.draft = { as: it.ps, ae: it.type === 'wake' ? null : it.pe, ml: it.ml != null ? it.ml : null,   // 기록이 없으면 계산된 계획 시각이 기본값
-          fixed: it.type === 'bed' || !!(dayT && it.id === bedFeedIdOf(dayT)) };
-      }
+      else { ui.open = id; ui.draft = { as: it.ps, ae: it.type === 'wake' ? null : it.pe, ml: it.ml != null ? it.ml : null }; }   // 기록이 없으면 계산된 계획 시각이 기본값
       render(); return;
     }
     if (act === 'cancel') { ui.open = null; ui.draft = null; render(); return; }
@@ -1221,16 +1189,6 @@
       if (it.type === 'wake') {
         var ws = ui.draft.as != null ? ui.draft.as : day.start;
         day.rec.wake = { as: ws, ae: null, u: now() }; day.start = ws; day.su = now();   // 기상 시각 = 하루의 시작. 모든 카드가 그만큼 함께 움직인다
-      } else if (it.type === 'bath' || it.type === 'bed' || it.id === bedFeedIdOf(day)) {
-        // 마지막 세트: 어느 카드를 고쳐도 마지막 수유 시작 하나만 기록한다. 목욕·입면은 거기서 계산되어 함께 움직인다
-        var bfId = bedFeedIdOf(day), rS = (bfId && day.rec[bfId]) || {}, hadS = rS.as != null, movedS = ui.draft.as !== it.ps;
-        var fS = it.type === 'bath' ? ui.draft.as + BATH_LEN : it.type === 'bed' ? ui.draft.as - LAST_FEED_LEN : ui.draft.as;
-        var mlS = it.type === 'feed' ? (ui.draft.ml != null ? ui.draft.ml : null) : (rS.ml != null ? rS.ml : null);
-        if (bfId) {
-          if (movedS) day.rec[bfId] = { as: fS, ae: fS + LAST_FEED_LEN, ml: mlS, u: now() };
-          else if (hadS) day.rec[bfId] = { as: rS.as, ae: rS.as + LAST_FEED_LEN, ml: mlS, u: now() };
-          else if (it.type === 'feed') day.rec[bfId] = { as: null, ae: null, ml: mlS, u: now() };   // 수유량만 바꾼 경우
-        }
       } else if (it.type === 'feed') {
         // 수유량만 바꾸고 시각은 손대지 않았으면 시각은 기록하지 않는다 (계획 시각이 실제 기록으로 굳지 않게)
         var r0 = day.rec[it.id] || {}, hadTime = r0.as != null || r0.ae != null;
@@ -1275,18 +1233,12 @@
     if (act === 'pe-del') { if (!ui.pe) return; var nameEl1 = document.getElementById('peName'); if (nameEl1) ui.pe.name = nameEl1.value; ui.pe.items = ui.pe.items.filter(function (y) { return y.k !== b.dataset.k; }); render(); return; }
     if (act === 'pe-add') {
       if (!ui.pe) return; var nameEl2 = document.getElementById('peName'); if (nameEl2) ui.pe.name = nameEl2.value;
-      var t = b.dataset.t, list = ui.pe.items, lfi0 = lastFeedIdx(list);
-      var card;
-      if (t === 'bath') {
-        var lf0 = list[lfi0]; card = { k: newKey(), t: 'bath', s: lf0.s - BATH_LEN, e: lf0.s };
-        list.splice(lfi0, 0, card);
-      } else {
-        // 마지막 수유(와 그 앞 목욕) 앞에 넣는다. 시각은 그 앞 카드 종료부터
-        var at = list[lfi0 - 1] && list[lfi0 - 1].t === 'bath' ? lfi0 - 1 : lfi0;
-        var prev = list[at - 1], len = t === 'nap' ? 30 : 10, s0 = prev.e;
-        card = { k: newKey(), t: t, s: s0, e: s0 + len };
-        list.splice(at, 0, card);
-      }
+      var t = b.dataset.t, list = ui.pe.items, bedI = list.length - 1;
+      // 입면 바로 앞에 넣는다. 시각은 그 앞 카드 종료부터 (입면과 겹치면 입면 시작에 맞춰 당긴다). 위치와 시각은 ▲▼와 입력칸으로 조정
+      var prev = list[bedI - 1], bedC = list[bedI], len = t === 'nap' ? 30 : t === 'bath' ? BATH_LEN : 10;
+      var s0 = prev.e; if (s0 + len > bedC.s) s0 = Math.max(bedC.s - len, prev.e);
+      var card = { k: newKey(), t: t, s: s0, e: s0 + len };
+      list.splice(bedI, 0, card);
       render(); toast(LABEL[t] + ' 카드를 추가했어요. 시각을 조정해주세요'); return;
     }
     if (act === 'pe-save') { savePreset(); return; }
