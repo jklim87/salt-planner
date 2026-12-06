@@ -30,6 +30,7 @@
     --chip-nap: #DCD6F7;
     --chip-play: #CDEFD9;
     --chip-bath: #BFE6F2;
+    --chip-meal: #DDEB9A;
     --chip-bed: #C9D9F7;
     --chip-poop: #FFE766; --chip-poop-ink: #5B3A12;
     --chip-ink: #1F3A52;
@@ -46,7 +47,7 @@
       --bg: #0F1B27; --header: #1B3A52; --surface: #172635; --surface2: #1E3042;
       --ink: #E6F0F7; --muted: #93AEC4; --line: #2A4256; --accent: #6FB6EA; --accent-ink: #0F1B27;
       --danger: #E48A82;
-      --chip-wake: #5A4A1F; --chip-feed: #5E3A2C; --chip-nap: #3B3560; --chip-play: #234A36; --chip-bath: #1F4A5A; --chip-bed: #2A3D5E; --chip-poop: #FFE766; --chip-poop-ink: #5B3A12;
+      --chip-wake: #5A4A1F; --chip-feed: #5E3A2C; --chip-nap: #3B3560; --chip-play: #234A36; --chip-bath: #1F4A5A; --chip-meal: #4A5720; --chip-bed: #2A3D5E; --chip-poop: #FFE766; --chip-poop-ink: #5B3A12;
       --chip-ink: #E6F0F7; --shadow: 0 2px 10px rgba(0, 0, 0, 0.35); --scrim: rgba(0, 0, 0, 0.55);
       --hdr-ink: #E6F0F7; --hdr-sub: #B7CCDD; --hdr-btn: rgba(255,255,255,0.12); --now-line: #6FB6EA;
     }
@@ -55,7 +56,7 @@
     --bg: #0F1B27; --header: #1B3A52; --surface: #172635; --surface2: #1E3042;
     --ink: #E6F0F7; --muted: #93AEC4; --line: #2A4256; --accent: #6FB6EA; --accent-ink: #0F1B27;
     --danger: #E48A82;
-    --chip-wake: #5A4A1F; --chip-feed: #5E3A2C; --chip-nap: #3B3560; --chip-play: #234A36; --chip-bath: #1F4A5A; --chip-bed: #2A3D5E; --chip-poop: #FFE766; --chip-poop-ink: #5B3A12;
+    --chip-wake: #5A4A1F; --chip-feed: #5E3A2C; --chip-nap: #3B3560; --chip-play: #234A36; --chip-bath: #1F4A5A; --chip-meal: #4A5720; --chip-bed: #2A3D5E; --chip-poop: #FFE766; --chip-poop-ink: #5B3A12;
     --chip-ink: #E6F0F7; --shadow: 0 2px 10px rgba(0, 0, 0, 0.35); --scrim: rgba(0, 0, 0, 0.55);
     --hdr-ink: #E6F0F7; --hdr-sub: #B7CCDD; --hdr-btn: rgba(255,255,255,0.12); --now-line: #6FB6EA;
   }
@@ -135,6 +136,7 @@
   .chip.nap { background: var(--chip-nap); }
   .chip.play { background: var(--chip-play); }
   .chip.bath { background: var(--chip-bath); }
+  .chip.meal { background: var(--chip-meal); }
   .chip.poop { background: var(--chip-poop); color: var(--chip-poop-ink); }   /* 밝은 노랑 바탕에 어두운 갈색 글씨 (밝은/어두운 화면 공통) */
   /* 응아 기록 버튼: 시간표 화면 오른쪽 아래에 항상 떠 있다 */
   .fab {
@@ -297,9 +299,12 @@
     { t: 'feed', s: M(18, 0), e: M(18, 10), ml: 180 },
     { t: 'bed', s: M(18, 10), e: M(18, 20), auto: true }
   ];
-  var LABEL = { wake: '기상', play: '놀이', nap: '낮잠', feed: '수유', bath: '목욕', bed: '입면' };
+  var LABEL = { wake: '기상', play: '놀이', nap: '낮잠', feed: '수유', meal: '이유식', bath: '목욕', bed: '입면' };
+  // 양을 적는 카드: 수유(ml)와 이유식(g). 저장 필드는 둘 다 ml을 쓰고 표시 단위만 다르다
+  var UNIT = { feed: 'ml', meal: 'g' };
+  function hasAmt(t) { return t === 'feed' || t === 'meal'; }
   var CIRC = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
-  var TYPE_ORDER = { wake: 0, feed: 1, nap: 2, bath: 3, bed: 4 };
+  var TYPE_ORDER = { wake: 0, feed: 1, meal: 1.5, nap: 2, bath: 3, bed: 4 };
   function circ(n) { return CIRC[n] || ('(' + (n + 1) + ')'); }
   function isFeedType(t) { return t === 'feed' || t === 'bed'; }
 
@@ -369,6 +374,7 @@
     var bedIdx = -1, lastFeedIdx = -1;
     its.forEach(function (x, i) { if (x.t === 'bed') bedIdx = i; });
     its.forEach(function (x, i) { if (x.t === 'feed' && (bedIdx < 0 || i < bedIdx)) lastFeedIdx = i; });
+    var mi = 0, tailMeals = [];
     var slots = [{ t: 'wake', id: 'wake' }], ni = 0, fi = 0, prevSleepEnd = w0, prevNapEnd = null, bath = null, bed = null, prevFeedS = null, bedFeed = null;
     its.forEach(function (x, i) {
       if (x.t === 'nap') { slots.push({ t: 'nap', id: 'nap' + ni, ww: Math.max(x.s - prevSleepEnd, 0), len: Math.max(x.e - x.s, 0) }); ni++; prevSleepEnd = x.e; prevNapEnd = x.e; }
@@ -378,6 +384,12 @@
           gap: prevNapEnd != null ? clamp(x.s - prevNapEnd, 0, NAP_FEED_GAP) : 0, term: prevFeedS != null ? x.s - prevFeedS : null };
         if (i === lastFeedIdx) bedFeed = fs; else slots.push(fs);   // 마지막 수유는 입면 슬롯이 함께 다룬다 (낮잠을 따라 움직인다)
         fi++; prevNapEnd = null; prevFeedS = x.s;
+      }
+      else if (x.t === 'meal') {
+        // 이유식: 수유처럼 기상 기준 시각(off)에 놓지만 수유텀 계산에는 들어가지 않는다. 마지막 수유 뒤의 이유식은 입면 슬롯이 함께 다룬다
+        var ms = { t: 'meal', id: 'meal' + mi, off: x.s - w0, len: Math.max(x.e - x.s, 0), ml: x.ml != null ? x.ml : null, s: x.s, e: x.e };
+        if (lastFeedIdx >= 0 && i > lastFeedIdx) tailMeals.push(ms); else slots.push(ms);
+        mi++;
       }
       else if (x.t === 'bath') bath = x;
       else if (x.t === 'bed') bed = x;
@@ -392,9 +404,10 @@
     }
     // 입면: 그 앞 카드(마지막 수유, 또는 수유 뒤 목욕) 종료로부터의 간격. 이 간격이 길면 놀이가 들어간다
     var prevEndT = bathSl && !bathSl.before ? Math.max(feedEnd, bath.e) : feedEnd;
+    tailMeals.forEach(function (m) { m.off = Math.max(m.s - feedEnd, 0); prevEndT = Math.max(prevEndT, m.e); });   // 마지막 수유 종료 → 이유식 시작 간격
     slots.push({ t: 'bed', id: 'bed', feed: bedFeed, len: Math.max(bed.e - bed.s, 0), sleepOff: bed.e - w0,
       lastGap: Math.max(anchor - prevSleepEnd, 0), bedGap: Math.max(bed.s - prevEndT, 0), tailLen: bed.e - anchor,
-      bath: bathSl });
+      bath: bathSl, meals: tailMeals });
     return slots;
   }
   // 기본 루틴: 사용자가 "기본 루틴으로 만들기"로 지정한 프리셋이 있으면 그것, 없으면 내장 루틴
@@ -414,7 +427,11 @@
   function runPlan(day, T, P, frozen) {
     frozen = frozen || {};
     var rec = {};
-    T.forEach(function (sl) { rec[sl.id] = merged(recOf(day, sl.id), frozen[sl.id]); if (sl.t === 'bed' && sl.feed) rec[sl.feed.id] = merged(recOf(day, sl.feed.id), frozen[sl.feed.id]); });
+    T.forEach(function (sl) {
+      rec[sl.id] = merged(recOf(day, sl.id), frozen[sl.id]);
+      if (sl.t === 'bed' && sl.feed) rec[sl.feed.id] = merged(recOf(day, sl.feed.id), frozen[sl.feed.id]);
+      if (sl.t === 'bed') (sl.meals || []).forEach(function (m) { rec[m.id] = merged(recOf(day, m.id), frozen[m.id]); });
+    });
     var start = rec.wake.as != null ? rec.wake.as : day.start;
     var items = [{ id: 'wake', type: 'wake', ps: start, pe: start }];
     var cursor = start, prevSleepEnd = start, prevFeedStart = null, prevFeedEnd = start;
@@ -480,6 +497,26 @@
         var fe = fa.ae != null ? fa.ae : f + sl.len;
         play(f); items.push({ id: sl.id, type: 'feed', ps: f, pe: fe, ml: fa.ml != null ? fa.ml : sl.ml });   // 시간표에서 바꾼 수유량이 있으면 그 값
         cursor = Math.max(cursor, fe); feedAt.push(f); prevFeedStart = f; prevFeedEnd = fe;
+      } else if (sl.t === 'meal') {
+        // 이유식: 기상 기준 시각에, 앞 카드가 끝난 뒤로. 수유텀에는 영향을 주지 않는다. 다음 낮잠은 이유식이 끝난 뒤에 시작한다
+        var ma = rec[sl.id], m0 = ma.as != null ? ma.as : Math.max(start + sl.off, cursor);
+        if (ma.as == null) {
+          // 실제 기록된 낮잠 안에 떨어지면 그 낮잠이 끝난 뒤로 민다
+          for (var mt = 0; mt < 4; mt++) {
+            var mMoved = false;
+            for (var mq = 0, mqi = 0; mq < T.length; mq++) {
+              if (T[mq].t !== 'nap') continue;
+              var mra = rec[T[mq].id], mqlen = P.nap[mqi++];
+              if (mra.as == null) continue;
+              var mEndN = mra.ae != null ? mra.ae : mra.as + mqlen;
+              if (m0 >= mra.as && m0 < mEndN) { m0 = mEndN + NAP_FEED_GAP; mMoved = true; }
+            }
+            if (!mMoved) break;
+          }
+        }
+        var m1 = ma.ae != null ? Math.max(ma.ae, m0) : m0 + sl.len;
+        play(m0); items.push({ id: sl.id, type: 'meal', ps: m0, pe: m1, ml: ma.ml != null ? ma.ml : sl.ml });
+        cursor = Math.max(cursor, m1); prevFeedEnd = Math.max(prevFeedEnd, m1);
       } else if (sl.t === 'bed') {
         // 마지막 수유는 마지막 낮잠 종료 + 마지막 간격을 따라간다. 낮잠이 짧으면 수유도 당겨진다.
         // 직전 수유와의 텀은 2시간 30분을 지향하되(직전 수유를 당겨서 맞춤) 안 되면 2시간까지 허용.
@@ -498,6 +535,12 @@
           if (!sl.bath.before) prevEnd = Math.max(prevEnd, be);
         }
         if (sl.feed) tail.push({ id: bf.id, type: 'feed', ps: f4, pe: fe4, ml: fa4.ml != null ? fa4.ml : bf.ml });
+        // 마지막 수유 뒤의 이유식: 수유 종료로부터 프리셋 간격만큼 뒤
+        (sl.meals || []).forEach(function (m) {
+          var mr = rec[m.id] || {}, mS = mr.as != null ? mr.as : fe4 + m.off, mE = mr.ae != null ? Math.max(mr.ae, mS) : mS + m.len;
+          tail.push({ id: m.id, type: 'meal', ps: mS, pe: mE, ml: mr.ml != null ? mr.ml : m.ml });
+          prevEnd = Math.max(prevEnd, mE);
+        });
         var bs0 = ba.as != null ? ba.as : prevEnd + sl.bedGap;
         var bedEnd = ba.ae != null ? Math.max(ba.ae, bs0) : bs0 + sl.len;
         tail.push({ id: 'bed', type: 'bed', ps: bs0, pe: bedEnd });
@@ -533,14 +576,17 @@
   function buildDay(day) {
     day.rec = day.rec || {};
     var T = templateFor(day), P = baseParams(T), B = baseParams(T);
-    var napIds = [], feedIds = [], bedFeedId = null;
-    T.forEach(function (sl) { if (sl.t === 'nap') napIds.push(sl.id); if (sl.t === 'feed') feedIds.push(sl.id); if (sl.t === 'bed' && sl.feed) bedFeedId = sl.feed.id; });
+    var napIds = [], feedIds = [], bedFeedId = null, mealIds = [];
+    T.forEach(function (sl) {
+      if (sl.t === 'nap') napIds.push(sl.id); if (sl.t === 'feed') feedIds.push(sl.id); if (sl.t === 'bed' && sl.feed) bedFeedId = sl.feed.id;
+      if (sl.t === 'meal') mealIds.push(sl.id); if (sl.t === 'bed') (sl.meals || []).forEach(function (m) { mealIds.push(m.id); });
+    });
     var frozen = freezePast(day);
     // 낮잠 실제 기록이 지난 수유 시각을 덮으면(낮잠이 12:30까지 갔는데 수유 12:15가 묶여 있음) 그 수유의 고정을 풀어 낮잠 뒤로 보낸다
     napIds.forEach(function (k) {
       var a = day.rec[k]; if (!a || a.as == null) return;
       var ae = a.ae != null ? a.ae : nowMin();
-      feedIds.concat(bedFeedId ? [bedFeedId, 'bed', 'bath'] : ['bed', 'bath']).forEach(function (f) {
+      feedIds.concat(mealIds, bedFeedId ? [bedFeedId, 'bed', 'bath'] : ['bed', 'bath']).forEach(function (f) {
         var z = frozen[f], r0 = day.rec[f];
         if (z && z.as != null && z.as >= a.as && z.as < ae && !(r0 && r0.as != null)) delete frozen[f];
       });
@@ -607,7 +653,7 @@
   // 오늘의 카드 목록(프리셋 스냅샷)을 직접 고친다. 저장된 프리셋은 바뀌지 않는다
   function ownItems(day) {
     var src = day.preset && day.preset.items && day.preset.items.length ? day.preset.items : DEFAULT_ITEMS;
-    var items = normalizeItems(src).map(function (x) { var y = { t: x.t, s: x.s, e: x.e }; if (x.t === 'feed' && x.ml != null) y.ml = x.ml; if (x.t === 'bed') y.auto = true; return y; });
+    var items = normalizeItems(src).map(function (x) { var y = { t: x.t, s: x.s, e: x.e }; if (hasAmt(x.t) && x.ml != null) y.ml = x.ml; if (x.t === 'bed') y.auto = true; return y; });
     if (!day.preset || !day.preset.items || !day.preset.items.length) day.preset = { id: null, name: null, items: items };
     else day.preset.items = items;
     return items;
@@ -632,24 +678,27 @@
     if (d.ae < d.as) { toast('종료가 시작보다 앞이에요'); return false; }
     var bfId = bedFeedIdOf(day), bf = null;
     (day.items || []).forEach(function (it) { if (it.id === bfId) bf = it; });
-    if (bf && d.as >= bf.ps) { toast('마지막 수유(' + hm(bf.ps) + ')보다 앞 시각으로만 추가할 수 있어요'); return false; }
+    if (t !== 'meal' && bf && d.as >= bf.ps) { toast('마지막 수유(' + hm(bf.ps) + ')보다 앞 시각으로만 추가할 수 있어요'); return false; }
+    var bedIt = null; (day.items || []).forEach(function (it) { if (it.id === 'bed') bedIt = it; });
+    if (t === 'meal' && bedIt && d.as >= bedIt.ps) { toast('입면(' + hm(bedIt.ps) + ')보다 앞 시각으로만 추가할 수 있어요'); return false; }
     var items = ownItems(day), shift = day.start - wakeOf(items);
     var ps = d.as - shift, pe = d.ae - shift;   // 프리셋 기준 시각으로 바꿔 넣는다
-    var item = { t: t, s: ps, e: pe }; if (t === 'feed' && d.ml != null) item.ml = d.ml;
+    var item = { t: t, s: ps, e: pe }; if (hasAmt(t) && d.ml != null) item.ml = d.ml;
     var lfi = lastFeedIdx(items), tail = items[lfi - 1] && items[lfi - 1].t === 'bath' ? lfi - 1 : lfi;
+    if (t === 'meal') tail = items.length - 1;   // 이유식은 입면 앞이면 어디든 들어갈 수 있다
     var at = tail; for (var i = 1; i < tail; i++) if (items[i].s > ps) { at = i; break; }
     // 같은 종류 중 몇 번째 슬롯이 되는지 (시각순, 같은 시각이면 목록 순)
     var idx = 0; items.forEach(function (x, i) { if (x.t === t && (x.s < ps || (x.s === ps && i < at))) idx++; });
     items.splice(at, 0, item);
-    day.preset.items = normalizeItems(items).map(function (x) { var y = { t: x.t, s: x.s, e: x.e }; if (x.t === 'feed' && x.ml != null) y.ml = x.ml; if (x.t === 'bed') y.auto = true; return y; });
+    day.preset.items = normalizeItems(items).map(function (x) { var y = { t: x.t, s: x.s, e: x.e }; if (hasAmt(x.t) && x.ml != null) y.ml = x.ml; if (x.t === 'bed') y.auto = true; return y; });
     shiftIds(day, t, idx, 1);
-    var r = { as: d.as, ae: d.ae, u: now() }; if (t === 'feed') r.ml = d.ml != null ? d.ml : null;
+    var r = { as: d.as, ae: d.ae, u: now() }; if (hasAmt(t)) r.ml = d.ml != null ? d.ml : null;
     day.rec[t + idx] = r;
     day.su = now();
     return true;
   }
   function removeDayItem(day, id) {
-    var m = /^(nap|feed)(\d+)$/.exec(id); if (!m) return false;
+    var m = /^(nap|feed|meal)(\d+)$/.exec(id); if (!m) return false;
     var t = m[1], idx = +m[2], items = ownItems(day);
     var sorted = sortItems(items), cnt = 0, target = null;
     sorted.forEach(function (x) { if (x.t === t) { if (cnt === idx) target = x; cnt++; } });
@@ -734,7 +783,7 @@
     state.presets[id] = { id: id, name: pe.name, c: pe.c != null ? pe.c : now(), u: now(),
       items: its.map(function (x) {
         var y = { t: x.t, s: x.s, e: x.t === 'wake' ? x.s : x.e };
-        if (x.t === 'feed' && x.ml != null) y.ml = x.ml;
+        if (hasAmt(x.t) && x.ml != null) y.ml = x.ml;
         if (x.t === 'bed') y.auto = true;
         return y;
       }) };
@@ -761,12 +810,17 @@
       for (var j = idx - 1; j >= 0; j--) if (sorted[j].t === 'nap' || sorted[j].t === 'wake') { parts.push('깨시 ' + fmtTerm((x.t === 'bed' ? x.e : x.s) - sorted[j].e)); break; }
     }
     if (x.t === 'feed' && x.ml != null) parts.push('수유: ' + x.ml + 'ml');
+    if (x.t === 'meal' && x.ml != null) parts.push('이유식: ' + x.ml + 'g');
     return parts.join(' · ');
   }
   // 편집 중 카드 라벨: 같은 종류 중 몇 번째인지
   function labelOfPe(sorted, idx) {
     var x = sorted[idx];
     if (x.t === 'nap' || x.t === 'feed') { var n = 0; for (var i = 0; i < idx; i++) if (sorted[i].t === x.t) n++; return LABEL[x.t] + ' ' + circ(n); }
+    if (x.t === 'meal') {   // 이유식은 하루에 두 번 이상일 때만 번호를 붙인다
+      var mn = 0, mt = 0; sorted.forEach(function (y, i) { if (y.t === 'meal') { mt++; if (i < idx) mn++; } });
+      return mt > 1 ? LABEL.meal + ' ' + circ(mn) : LABEL.meal;
+    }
     return LABEL[x.t];
   }
 
@@ -791,6 +845,10 @@
   function labelOf(items, i) {
     var it = items[i];
     if (it.type === 'nap' || it.type === 'feed') { var n = 0; for (var q = 0; q < i; q++) if (items[q].type === it.type) n++; return LABEL[it.type] + ' ' + circ(n); }
+    if (it.type === 'meal') {
+      var mn = 0, mt = 0; items.forEach(function (y, q) { if (y.type === 'meal') { mt++; if (q < i) mn++; } });
+      return mt > 1 ? LABEL.meal + ' ' + circ(mn) : LABEL.meal;
+    }
     return LABEL[it.type];
   }
   function timeCtl(f, val, opts) {
@@ -847,13 +905,15 @@
         (canDel ? '<button class="linkbtn danger" data-act="pe-del" data-k="' + x.k + '">삭제</button>' : '') + '</div>' +
         ('<label>' + (x.t === 'wake' ? '기상 시각' : '시작') + '</label>' + timeCtl('s', x.s, { act: 'ptm', k: x.k }) +
             (x.t === 'wake' ? '' : '<label>종료</label>' + timeCtl('e', x.e, { act: 'ptm', k: x.k })) +
-            (x.t === 'feed' ? '<label>목표 조유량</label><div class="mlinput"><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" data-k="' + x.k + '" value="' + (x.ml != null ? x.ml : '') + '" placeholder="예: 150"><span>ml</span></div>' : '')) + '</div>';
+            (x.t === 'feed' ? '<label>목표 조유량</label><div class="mlinput"><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" data-k="' + x.k + '" value="' + (x.ml != null ? x.ml : '') + '" placeholder="예: 150"><span>ml</span></div>' : '') +
+            (x.t === 'meal' ? '<label>목표량</label><div class="mlinput"><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" data-k="' + x.k + '" value="' + (x.ml != null ? x.ml : '') + '" placeholder="예: 80"><span>g</span></div>' : '')) + '</div>';
     });
     h += '</div>';
     var hasBath = pe.items.some(function (x) { return x.t === 'bath'; });
     h += '<div class="card"><div class="flabel">카드 추가</div><div class="addbar">' +
       '<button class="btn secondary small" data-act="pe-add" data-t="nap">+ 낮잠</button>' +
       '<button class="btn secondary small" data-act="pe-add" data-t="feed">+ 수유</button>' +
+      '<button class="btn secondary small" data-act="pe-add" data-t="meal">+ 이유식</button>' +
       (hasBath ? '' : '<button class="btn secondary small" data-act="pe-add" data-t="bath">+ 목욕</button>') + '</div>' +
       '<div class="actions"><label class="check"><input type="checkbox" id="peDefault"' + (pe.makeDefault ? ' checked' : '') + '> 기본 루틴으로 만들기</label>' +
       '<span class="grow"></span><button class="btn secondary" data-act="pe-cancel">취소</button><button class="btn" data-act="pe-save">저장</button></div></div>';
@@ -861,14 +921,16 @@
   }
   // 맨 위 요약: 오늘 일정표 기준 총 낮잠 시간과 총 수유량 (기록·수정이 반영된 현재 값)
   function renderSummary(items) {
-    var napMin = 0, naps = 0, ml = 0, feeds = 0, mlKnown = 0;
+    var napMin = 0, naps = 0, ml = 0, feeds = 0, mlKnown = 0, g = 0, meals = 0, gKnown = 0;
     items.forEach(function (it) {
       if (it.type === 'nap') { naps++; napMin += Math.max(it.pe - it.ps, 0); }
       if (it.type === 'feed') { feeds++; if (it.ml != null) { ml += it.ml; mlKnown++; } }
+      if (it.type === 'meal') { meals++; if (it.ml != null) { g += it.ml; gKnown++; } }
     });
     return '<div class="summary">' +
       '<div><span class="k">낮잠</span><b>' + (naps ? fmtDur(napMin) : '없음') + '</b><span class="k">' + naps + '회</span></div>' +
       '<div><span class="k">수유</span><b>' + (mlKnown ? ml + 'ml' : '-') + '</b><span class="k">' + feeds + '회' + (mlKnown && mlKnown < feeds ? ' (' + mlKnown + '회 입력)' : '') + '</span></div>' +
+      (meals ? '<div><span class="k">이유식</span><b>' + (gKnown ? g + 'g' : '-') + '</b><span class="k">' + meals + '회' + (gKnown && gKnown < meals ? ' (' + gKnown + '회 입력)' : '') + '</span></div>' : '') +
       '</div>';
   }
   function renderDay(day) {
@@ -899,6 +961,7 @@
         if (lastSleep) subs.push('깨시 ' + fmtTerm(it.pe - lastSleep.pe));
       }
       if (it.type === 'feed' && it.ml != null) subs.push('수유: ' + it.ml + 'ml');
+      if (it.type === 'meal' && it.ml != null) subs.push('이유식: ' + it.ml + 'g');
       // 보조 표기가 여러 개면 한 줄에 하나씩 (좁은 화면에서 줄바꿈이 어긋나지 않게)
       var extra = subs.length ? '<div class="subs">' + subs.map(function (t) { return '<span class="sub">' + t + '</span>'; }).join('') + '</div>' : '';
       var tappable = it.type !== 'play';   // 놀이만 빼고 모두 눌러서 실제 시각을 기록할 수 있다 (목욕·입면 포함)
@@ -943,7 +1006,8 @@
         renderEditor({ id: ui.open, type: t, ps: d.as, pe: d.ae, ml: d.ml }) + '</div></div>';
     }
     return '<div class="addbar dayadd"><button class="btn secondary small" data-act="add-new" data-t="nap">+ 낮잠 추가</button>' +
-      '<button class="btn secondary small" data-act="add-new" data-t="feed">+ 수유 추가</button></div>';
+      '<button class="btn secondary small" data-act="add-new" data-t="feed">+ 수유 추가</button>' +
+      '<button class="btn secondary small" data-act="add-new" data-t="meal">+ 이유식 추가</button></div>';
   }
   function renderEditor(it) {
     var d = ui.draft || { as: it.ps, ae: it.pe };
@@ -952,14 +1016,15 @@
         '<div class="actions"><button class="btn secondary small" data-act="cancel">취소</button><button class="btn small" data-act="save">저장</button></div></div>';
     }
     var isNew = it.id.charAt(0) === '+';
-    // 낮잠과 수유(마지막 수유 제외)는 오늘 시간표에서 지울 수 있다
+    // 낮잠, 이유식, 수유(마지막 수유 제외)는 오늘 시간표에서 지울 수 있다
     var day0 = getDay(todayKey());
-    var canDel = !isNew && day0 && (it.type === 'nap' || (it.type === 'feed' && it.id !== bedFeedIdOf(day0)));
+    var canDel = !isNew && day0 && (it.type === 'nap' || it.type === 'meal' || (it.type === 'feed' && it.id !== bedFeedIdOf(day0)));
     return '<div class="editor" data-id="' + it.id + '">' +
       '<label>' + (isNew ? '시작' : '실제 시작') + '</label>' + timeCtl('as', d.as, { now: 'now' }) +
       '<label>' + (isNew ? '종료' : '실제 종료') + '</label>' + timeCtl('ae', d.ae, { now: 'now' }) +
       '<div class="dur">' + (d.as != null && d.ae != null ? '시작~종료 ' + fmtDur(d.ae - d.as) : '') + '</div>' +
       (it.type === 'feed' ? '<label>수유량</label><div class="mlinput"><button class="pm" data-act="mlpm" data-d="-10" aria-label="10ml 빼기">−</button><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" value="' + (d.ml != null ? d.ml : '') + '" placeholder="예: 150"><button class="pm" data-act="mlpm" data-d="10" aria-label="10ml 더하기">+</button><span>ml</span></div>' : '') +
+      (it.type === 'meal' ? '<label>먹은 양</label><div class="mlinput"><button class="pm" data-act="mlpm" data-d="-10" aria-label="10g 빼기">−</button><input type="number" inputmode="numeric" step="10" min="0" max="999" data-f="ml" value="' + (d.ml != null ? d.ml : '') + '" placeholder="예: 80"><button class="pm" data-act="mlpm" data-d="10" aria-label="10g 더하기">+</button><span>g</span></div>' : '') +
       '<div class="actions">' + (canDel ? '<button class="linkbtn danger" data-act="del-item">삭제</button><span class="grow"></span>' : '') +
       '<button class="btn secondary small" data-act="cancel">취소</button><button class="btn small" data-act="save">' + (isNew ? '추가' : '저장') + '</button></div></div>';
   }
@@ -1128,7 +1193,7 @@
     if (act === 'add-new') {
       if (!getDay(todayKey())) return;
       var tN = b.dataset.t, n0 = nowMin();
-      ui.open = '+' + tN; ui.draft = { as: n0, ae: n0 + (tN === 'nap' ? 30 : 10), ml: null }; render(); return;
+      ui.open = '+' + tN; ui.draft = { as: n0, ae: n0 + (tN === 'nap' ? 30 : tN === 'meal' ? 20 : 10), ml: null }; render(); return;
     }
     if (act === 'save' && id && id.charAt(0) === '+' && ui.draft) {
       var dayA = getDay(todayKey()); if (!dayA) return;
@@ -1189,8 +1254,8 @@
       if (it.type === 'wake') {
         var ws = ui.draft.as != null ? ui.draft.as : day.start;
         day.rec.wake = { as: ws, ae: null, u: now() }; day.start = ws; day.su = now();   // 기상 시각 = 하루의 시작. 모든 카드가 그만큼 함께 움직인다
-      } else if (it.type === 'feed') {
-        // 수유량만 바꾸고 시각은 손대지 않았으면 시각은 기록하지 않는다 (계획 시각이 실제 기록으로 굳지 않게)
+      } else if (hasAmt(it.type)) {
+        // 양(수유량·이유식 양)만 바꾸고 시각은 손대지 않았으면 시각은 기록하지 않는다 (계획 시각이 실제 기록으로 굳지 않게)
         var r0 = day.rec[it.id] || {}, hadTime = r0.as != null || r0.ae != null;
         var timeChanged = ui.draft.as !== it.ps || ui.draft.ae !== it.pe;
         var mlChanged = (ui.draft.ml != null ? ui.draft.ml : null) !== (it.ml != null ? it.ml : null);
@@ -1235,7 +1300,7 @@
       if (!ui.pe) return; var nameEl2 = document.getElementById('peName'); if (nameEl2) ui.pe.name = nameEl2.value;
       var t = b.dataset.t, list = ui.pe.items, bedI = list.length - 1;
       // 입면 바로 앞에 넣는다. 시각은 그 앞 카드 종료부터 (입면과 겹치면 입면 시작에 맞춰 당긴다). 위치와 시각은 ▲▼와 입력칸으로 조정
-      var prev = list[bedI - 1], bedC = list[bedI], len = t === 'nap' ? 30 : t === 'bath' ? BATH_LEN : 10;
+      var prev = list[bedI - 1], bedC = list[bedI], len = t === 'nap' ? 30 : t === 'bath' ? BATH_LEN : t === 'meal' ? 20 : 10;
       var s0 = prev.e; if (s0 + len > bedC.s) s0 = Math.max(bedC.s - len, prev.e);
       var card = { k: newKey(), t: t, s: s0, e: s0 + len };
       list.splice(bedI, 0, card);
