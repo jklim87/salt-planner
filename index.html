@@ -108,9 +108,10 @@
 
   .rows { display: flex; flex-direction: column; gap: 8px; }
   .summary { display: flex; gap: 8px; margin-bottom: 10px; }
-  .summary > div { flex: 1; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 9px 12px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-  .summary b { font-size: 16px; font-variant-numeric: tabular-nums; }
-  .summary .k { font-size: 12.5px; color: var(--muted); }
+  .summary > div { flex: 1; min-width: 0; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 1px; }
+  .summary b { font-size: 15.5px; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.3; }
+  .summary .k { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .summary .note { font-size: 11px; }
   .row { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); border-left: 5px solid transparent; overflow: hidden; }
   .row.now { border-left-color: var(--now-line); box-shadow: 0 0 0 2.5px var(--now-line), var(--shadow); }
   .row.past { opacity: 0.6; }
@@ -138,14 +139,32 @@
   .chip.bath { background: var(--chip-bath); }
   .chip.meal { background: var(--chip-meal); }
   .chip.poop { background: var(--chip-poop); color: var(--chip-poop-ink); }   /* 밝은 노랑 바탕에 어두운 갈색 글씨 (밝은/어두운 화면 공통) */
-  /* 응아 기록 버튼: 시간표 화면 오른쪽 아래에 항상 떠 있다 */
-  .fab {
+  /* 추가 버튼: 시간표 화면 오른쪽 아래에 항상 떠 있다. 누르면 낮잠·수유·이유식·응아 선택지가 부채꼴로 펼쳐지고 + 는 × 로 바뀐다 */
+  .fabwrap {
     position: fixed; right: max(16px, calc(50vw - 260px + 16px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-    width: 60px; height: 60px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface);
-    box-shadow: 0 6px 18px rgba(31, 58, 82, 0.28); font-size: 30px; line-height: 1; z-index: 10;
-    display: grid; place-items: center; padding: 0;
+    width: 60px; height: 60px; z-index: 10;
   }
+  .fab {
+    position: absolute; inset: 0; width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
+    box-shadow: 0 6px 18px rgba(31, 58, 82, 0.32); line-height: 1; display: grid; place-items: center; padding: 0; z-index: 2;
+  }
+  .fab .plus { font-size: 36px; font-weight: 300; line-height: 1; margin-top: -3px; transition: transform .16s; }
+  .fabwrap.open .fab .plus { transform: rotate(45deg); }
   .fab:active { transform: scale(0.94); }
+  .fabopt {
+    position: absolute; left: 4px; top: 4px; width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink); box-shadow: 0 4px 14px rgba(31, 58, 82, 0.26); padding: 0;
+    display: grid; place-items: center; font-size: 25px; line-height: 1; z-index: 1;
+    opacity: 0; visibility: hidden; pointer-events: none; transform: translate(0, 0) scale(0.5);
+    transition: transform .16s, opacity .16s, visibility 0s .16s;
+  }
+  .fabopt.zzz { font-size: 15px; font-weight: 800; font-style: italic; letter-spacing: 0.02em; }
+  .fabwrap.open .fabopt { opacity: 1; visibility: visible; pointer-events: auto; transition: transform .16s, opacity .16s; }
+  .fabwrap.open .o1 { transform: translate(0, -112px); }
+  .fabwrap.open .o2 { transform: translate(-56px, -97px); }
+  .fabwrap.open .o3 { transform: translate(-97px, -56px); }
+  .fabwrap.open .o4 { transform: translate(-112px, 0); }
+  @media (prefers-reduced-motion: reduce) { .fab .plus, .fabopt, .fabwrap.open .fabopt { transition: none; } }
   .view-day { padding-bottom: 84px; }
   .modal .box .actions.yn { flex-direction: row-reverse; justify-content: center; }
   .modal .box .actions.yn .btn { min-width: 96px; }
@@ -255,7 +274,13 @@
 
   <main id="view"></main>
 
-  <button class="fab" id="poopFab" data-act="poop" aria-label="응아 기록" hidden>💩</button>
+  <div class="fabwrap" id="fabWrap" hidden>
+    <button class="fabopt o1 zzz" data-act="fab-add" data-t="nap" aria-label="낮잠 추가" title="낮잠 추가">zzz</button>
+    <button class="fabopt o2" data-act="fab-add" data-t="feed" aria-label="수유 추가" title="수유 추가">🍼</button>
+    <button class="fabopt o3" data-act="fab-add" data-t="meal" aria-label="이유식 추가" title="이유식 추가">🍚</button>
+    <button class="fabopt o4" data-act="poop" aria-label="응아 기록" title="응아 기록">💩</button>
+    <button class="fab" id="fabBtn" data-act="fab-toggle" aria-label="추가" aria-expanded="false"><span class="plus" aria-hidden="true">+</span></button>
+  </div>
   <div class="toast" id="toast"></div>
   <div class="modal" id="modal" hidden>
     <div class="box">
@@ -309,7 +334,7 @@
   function isFeedType(t) { return t === 'feed' || t === 'bed'; }
 
   var state = load();
-  var ui = { mode: null, open: null, draft: null, start: null, pe: null };
+  var ui = { mode: null, open: null, draft: null, start: null, pe: null, fab: false };
   var pendingConfirm = null;
 
   function now() { return Date.now(); }
@@ -828,14 +853,16 @@
   var $view = document.getElementById('view');
   function renderMenu() {
     var m = document.getElementById('menu');
-    if (ui.mode === 'preset' || ui.mode === 'plist') m.innerHTML = '<button data-act="pl-close">시간표로 돌아가기</button>';
+    // 프리셋 만들기/수정 화면에서는 프리셋 목록으로도 돌아갈 수 있다 (편집 내용은 저장되지 않는다)
+    if (ui.mode === 'preset') m.innerHTML = '<button data-act="pe-cancel">프리셋 목록으로 돌아가기</button><button data-act="pl-close">시간표로 돌아가기</button>';
+    else if (ui.mode === 'plist') m.innerHTML = '<button data-act="pl-close">시간표로 돌아가기</button>';
     else m.innerHTML = '<button data-act="preset-list">프리셋 만들기</button><button data-act="reset-today" class="danger">오늘 기록 초기화</button>';
   }
   function render() {
     document.getElementById('hdrDate').textContent = fmtDate(todayKey()) + ' · 생후 ' + ageDays() + '일';
     renderMenu();
-    var fab = document.getElementById('poopFab');
-    if (fab) fab.hidden = !(ui.mode == null && getDay(todayKey()));   // 시간표 화면에서만 떠 있다
+    var fab = document.getElementById('fabWrap');
+    if (fab) { var showFab = !!(ui.mode == null && getDay(todayKey())); fab.hidden = !showFab; if (!showFab && ui.fab) setFab(false); }   // 시간표 화면에서만 떠 있다
     if (ui.mode === 'preset' && ui.pe) { $view.innerHTML = renderPresetEditor(); return; }
     if (ui.mode === 'plist') { $view.innerHTML = renderPresetList(); return; }
     var day = getDay(todayKey());
@@ -927,10 +954,15 @@
       if (it.type === 'feed') { feeds++; if (it.ml != null) { ml += it.ml; mlKnown++; } }
       if (it.type === 'meal') { meals++; if (it.ml != null) { g += it.ml; gKnown++; } }
     });
+    // 칸마다 윗줄은 이름과 횟수, 아랫줄은 합계 (좁은 화면에서도 세 칸이 같은 모양으로 맞는다)
+    function cell(name, cnt, val, known) {
+      return '<div><span class="k">' + name + ' ' + cnt + '회</span><b>' + val + '</b>' +
+        (known != null && known > 0 && known < cnt ? '<span class="k note">' + known + '회만 입력</span>' : '') + '</div>';
+    }
     return '<div class="summary">' +
-      '<div><span class="k">낮잠</span><b>' + (naps ? fmtDur(napMin) : '없음') + '</b><span class="k">' + naps + '회</span></div>' +
-      '<div><span class="k">수유</span><b>' + (mlKnown ? ml + 'ml' : '-') + '</b><span class="k">' + feeds + '회' + (mlKnown && mlKnown < feeds ? ' (' + mlKnown + '회 입력)' : '') + '</span></div>' +
-      (meals ? '<div><span class="k">이유식</span><b>' + (gKnown ? g + 'g' : '-') + '</b><span class="k">' + meals + '회' + (gKnown && gKnown < meals ? ' (' + gKnown + '회 입력)' : '') + '</span></div>' : '') +
+      cell('낮잠', naps, naps ? fmtDur(napMin) : '-', null) +
+      cell('수유', feeds, mlKnown ? ml + 'ml' : '-', mlKnown) +
+      cell('이유식', meals, gKnown ? g + 'g' : '-', gKnown) +
       '</div>';
   }
   function renderDay(day) {
@@ -997,7 +1029,13 @@
     return '<div class="row' + (ev.at <= n ? ' past' : '') + '"><button class="head" data-act="toggle" data-id="' + id + '" aria-expanded="' + open + '">' + inner +
       '<svg class="chev' + (open ? ' open' : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>' + ed + '</div>';
   }
-  // 시간표 맨 아래: 낮잠/수유 카드 추가. 누르면 새 카드 편집창이 열린다
+  // 시간표 맨 아래: + 버튼에서 낮잠/수유/이유식을 고르면 새 카드 편집창이 여기 열린다
+  function setFab(on) {
+    ui.fab = !!on;
+    var w = document.getElementById('fabWrap'), fb = document.getElementById('fabBtn');
+    if (w) w.className = 'fabwrap' + (ui.fab ? ' open' : '');
+    if (fb && fb.setAttribute) { fb.setAttribute('aria-expanded', ui.fab ? 'true' : 'false'); fb.setAttribute('aria-label', ui.fab ? '닫기' : '추가'); }
+  }
   function renderAddBar() {
     if (ui.open && ui.open.charAt(0) === '+' && ui.draft) {
       var t = ui.open.slice(1), d = ui.draft;
@@ -1005,9 +1043,7 @@
         '<div class="title"><span class="chip ' + t + '">' + LABEL[t] + ' 추가</span></div></div>' +
         renderEditor({ id: ui.open, type: t, ps: d.as, pe: d.ae, ml: d.ml }) + '</div></div>';
     }
-    return '<div class="addbar dayadd"><button class="btn secondary small" data-act="add-new" data-t="nap">+ 낮잠 추가</button>' +
-      '<button class="btn secondary small" data-act="add-new" data-t="feed">+ 수유 추가</button>' +
-      '<button class="btn secondary small" data-act="add-new" data-t="meal">+ 이유식 추가</button></div>';
+    return '';   // 추가는 오른쪽 아래 + 버튼에서 고른다
   }
   function renderEditor(it) {
     var d = ui.draft || { as: it.ps, ae: it.pe };
@@ -1169,6 +1205,7 @@
     var b = e.target.closest('[data-act]');
     var menu = document.getElementById('menu');
     if (!e.target.closest('#menuBtn')) menu.hidden = true;
+    if (ui.fab && !e.target.closest('#fabWrap')) setFab(false);   // 바깥을 누르면 선택지를 닫는다
     if (!b) return;
     var act = b.dataset.act;
     var editorEl = b.closest('.editor');
@@ -1190,10 +1227,14 @@
     if (act === 'now') { if (!ui.draft) return; setDraft(b.dataset.f || 'as', nowMin()); render(); return; }
     if (act === 'mlpm') { if (!ui.draft) return; var cur = ui.draft.ml != null ? ui.draft.ml : 0; ui.draft.ml = Math.max(0, cur + d); updateEditorDom(); return; }
     // 시간표에 낮잠/수유 카드 추가
-    if (act === 'add-new') {
+    if (act === 'fab-toggle') { setFab(!ui.fab); return; }   // + 를 누르면 선택지가 펼쳐지고, × 를 누르면 모두 닫힌다
+    if (act === 'add-new' || act === 'fab-add') {
+      setFab(false);
       if (!getDay(todayKey())) return;
       var tN = b.dataset.t, n0 = nowMin();
-      ui.open = '+' + tN; ui.draft = { as: n0, ae: n0 + (tN === 'nap' ? 30 : tN === 'meal' ? 20 : 10), ml: null }; render(); return;
+      ui.open = '+' + tN; ui.draft = { as: n0, ae: n0 + (tN === 'nap' ? 30 : tN === 'meal' ? 20 : 10), ml: null }; render();
+      var ar = document.querySelector('.addrow'); if (ar && ar.scrollIntoView) ar.scrollIntoView({ block: 'center' });   // 새 카드 편집창이 보이게
+      return;
     }
     if (act === 'save' && id && id.charAt(0) === '+' && ui.draft) {
       var dayA = getDay(todayKey()); if (!dayA) return;
@@ -1215,6 +1256,7 @@
     }
     // 응아 기록: 떠 있는 버튼 → 확인창 → 지금 시각으로 카드 등록
     if (act === 'poop') {
+      setFab(false);
       if (!getDay(todayKey())) return;
       askConfirm('소금이 응아 했어요?', function () {
         var dayP = getDay(todayKey()); if (!dayP) return;
